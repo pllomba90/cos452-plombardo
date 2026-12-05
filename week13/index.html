@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Week 13 Starter -- Blending & Transparency</title>
+  <style>
+    html, body { height: 100%; margin: 0; }
+    canvas { width: 100%; height: 100%; display: block; }
+  </style>
+</head>
+<body>
+  <canvas id="gl-canvas"></canvas>
+  <script>
+    const canvas = document.getElementById("gl-canvas");
+    const gl = canvas.getContext("webgl2");
+    if (!gl) {
+      throw new Error("WebGL2 is not available on this device/browser.");
+    }
+
+    const vertexSource = `#version 300 es
+      in vec2 a_position;
+      uniform vec2 u_offset;
+      void main() { gl_Position = vec4(a_position + u_offset, 0.0, 1.0); }`;
+
+    const fragmentSource = `#version 300 es
+      precision mediump float;
+      uniform vec3 u_color;
+      uniform float u_alpha;
+      out vec4 outColor;
+      void main() { outColor = vec4(u_color, u_alpha); }`;
+
+    function createShader(gl, type, source) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+        throw new Error("Shader failed to compile: " + gl.getShaderInfoLog(shader));
+      }
+      return shader;
+    }
+    function createProgram(gl, vsSource, fsSource) {
+      const program = gl.createProgram();
+      gl.attachShader(program, createShader(gl, gl.VERTEX_SHADER, vsSource));
+      gl.attachShader(program, createShader(gl, gl.FRAGMENT_SHADER, fsSource));
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        throw new Error("Program failed to link: " + gl.getProgramInfoLog(program));
+      }
+      return program;
+    }
+
+    const program = createProgram(gl, vertexSource, fragmentSource);
+
+    const quad = new Float32Array([
+      -0.32,-0.32,  0.32,-0.32,  0.32,0.32,
+      -0.32,-0.32,  0.32,0.32,  -0.32,0.32,
+    ]);
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STATIC_DRAW);
+    const aPosition = gl.getAttribLocation(program, "a_position");
+    gl.enableVertexAttribArray(aPosition);
+    gl.vertexAttribPointer(aPosition, 2, gl.FLOAT, false, 0, 0);
+    const uOffset = gl.getUniformLocation(program, "u_offset");
+    const uColor = gl.getUniformLocation(program, "u_color");
+    const uAlpha = gl.getUniformLocation(program, "u_alpha");
+
+    // TODO(student) (b): change the alpha (in render, below) and swap the order
+    // of two quads. In a comment, describe how the overlap colors change and
+    // why draw order matters with this blend mode.
+    const quads = [
+      { off: [-0.18, 0.12], color: [0.95, 0.30, 0.30] },
+      { off: [ 0.18, 0.12], color: [0.30, 0.85, 0.40] },
+      { off: [ 0.00,-0.20], color: [0.35, 0.55, 0.95] },
+    ];
+
+    // TODO(student) (a): blending is off, so each quad paints over the ones
+    // drawn before it. Turn it on with gl.enable(gl.BLEND) and
+    // gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA) so overlaps mix.
+
+    // TODO(student) (d): once (a)-(c) work, try gl.blendFunc(gl.ONE, gl.ONE)
+    // (additive). In a comment, describe the result and whether draw order
+    // still matters. Your final page may use either mode.
+
+    function render() {
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.round(canvas.clientWidth * dpr);
+      const h = Math.round(canvas.clientHeight * dpr);
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      gl.viewport(0, 0, canvas.width, canvas.height);
+
+      gl.useProgram(program);
+      gl.clearColor(0.07, 0.08, 0.10, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+
+      for (const q of quads) {
+        gl.uniform2f(uOffset, q.off[0], q.off[1]);
+        gl.uniform3f(uColor, q.color[0], q.color[1], q.color[2]);
+        gl.uniform1f(uAlpha, 0.5); // TODO(student) (b): change the alpha
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+      }
+
+      // TODO(student) (c): add a spinning, partly transparent 3D cube. Bring in
+      // your Week 8 or Week 12 cube (its shaders, vertex data, perspective, and
+      // a requestAnimationFrame loop with dt). Enable gl.DEPTH_TEST and clear
+      // DEPTH_BUFFER_BIT as well. Draw opaque objects first, then the cube with
+      // gl.depthMask(false), then restore gl.depthMask(true). In a comment,
+      // explain what goes wrong if you skip depthMask(false).
+    }
+
+    window.addEventListener("resize", render);
+    render();
+  </script>
+</body>
+</html>
