@@ -17,10 +17,13 @@
       throw new Error("WebGL2 is not available on this device/browser.");
     }
 
+    // I push the quads to z = 0.99 so they sit at the back of the depth range.
+    // This is because the cube is in front of them in 3D, and at z = 0 the quads
+    // would be closer than the cube and hide it once depth testing is on.
     const vertexSource = `#version 300 es
       in vec2 a_position;
       uniform vec2 u_offset;
-      void main() { gl_Position = vec4(a_position + u_offset, 0.0, 1.0); }`;
+      void main() { gl_Position = vec4(a_position + u_offset, 0.99, 1.0); }`;
 
     const fragmentSource = `#version 300 es
       precision mediump float;
@@ -28,6 +31,23 @@
       uniform float u_alpha;
       out vec4 outColor;
       void main() { outColor = vec4(u_color, u_alpha); }`;
+
+    const cubeVertexSource = `#version 300 es
+      in vec3 a_position;
+      in vec3 a_color;
+      uniform mat4 u_mvp;
+      out vec3 v_color;
+      void main() {
+        v_color = a_color;
+        gl_Position = u_mvp * vec4(a_position, 1.0);
+      }`;
+
+    const cubeFragmentSource = `#version 300 es
+      precision mediump float;
+      in vec3 v_color;
+      uniform float u_alpha;
+      out vec4 outColor;
+      void main() { outColor = vec4(v_color, u_alpha); }`;
 
     function createShader(gl, type, source) {
       const shader = gl.createShader(type);
@@ -49,8 +69,45 @@
       return program;
     }
 
+    // Small column-major matrix helpers for the cube.
+    function perspective(fovy, aspect, near, far) {
+      const f = 1 / Math.tan(fovy / 2);
+      const nf = 1 / (near - far);
+      return new Float32Array([
+        f / aspect, 0, 0, 0,
+        0, f, 0, 0,
+        0, 0, (far + near) * nf, -1,
+        0, 0, 2 * far * near * nf, 0,
+      ]);
+    }
+    function multiply(a, b) {
+      const out = new Float32Array(16);
+      for (let c = 0; c < 4; c++) {
+        for (let r = 0; r < 4; r++) {
+          let sum = 0;
+          for (let k = 0; k < 4; k++) sum += a[k * 4 + r] * b[c * 4 + k];
+          out[c * 4 + r] = sum;
+        }
+      }
+      return out;
+    }
+    function translation(x, y, z) {
+      return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1]);
+    }
+    function rotationX(t) {
+      const c = Math.cos(t), s = Math.sin(t);
+      return new Float32Array([1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]);
+    }
+    function rotationY(t) {
+      const c = Math.cos(t), s = Math.sin(t);
+      return new Float32Array([c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1]);
+    }
+
     const program = createProgram(gl, vertexSource, fragmentSource);
 
+    // Each object gets its own VAO so the quad and cube attribute setups don't clash.
+    const quadVao = gl.createVertexArray();
+    gl.bindVertexArray(quadVao);
     const quad = new Float32Array([
       -0.32,-0.32,  0.32,-0.32,  0.32,0.32,
       -0.32,-0.32,  0.32,0.32,  -0.32,0.32,
@@ -65,51 +122,123 @@
     const uColor = gl.getUniformLocation(program, "u_color");
     const uAlpha = gl.getUniformLocation(program, "u_alpha");
 
-    // TODO(student) (b): change the alpha (in render, below) and swap the order
-    // of two quads. In a comment, describe how the overlap colors change and
-    // why draw order matters with this blend mode.
+    // I raised the alpha from 0.5 to 0.7 and swapped the red and blue quads, so
+    // blue now draws first and red draws last. Before the swap, the red/blue
+    // overlap leaned blue, and now it leans red. The green/blue overlap flipped
+    // the same way, since green now draws after blue. This is because with
+    // SRC_ALPHA, ONE_MINUS_SRC_ALPHA the new color is weighted by its alpha and
+    // whatever is already in the framebuffer only gets (1 - alpha), so the quad
+    // drawn last dominates the overlap and changing the order changes the color.
+    // Alpha controls how see-through each quad is. At 0.7 the quads are more
+    // solid and the last one wins more strongly, and a lower alpha would make
+    // each quad more see-through so the overlaps would mix more evenly.
     const quads = [
-      { off: [-0.18, 0.12], color: [0.95, 0.30, 0.30] },
-      { off: [ 0.18, 0.12], color: [0.30, 0.85, 0.40] },
       { off: [ 0.00,-0.20], color: [0.35, 0.55, 0.95] },
+      { off: [ 0.18, 0.12], color: [0.30, 0.85, 0.40] },
+      { off: [-0.18, 0.12], color: [0.95, 0.30, 0.30] },
     ];
 
-    // TODO(student) (a): blending is off, so each quad paints over the ones
-    // drawn before it. Turn it on with gl.enable(gl.BLEND) and
-    // gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA) so overlaps mix.
+    // Cube setup. Each face is two triangles with its own color.
+    const cubeProgram = createProgram(gl, cubeVertexSource, cubeFragmentSource);
+    const faces = [
+      { corners: [[-1,-1, 1],[ 1,-1, 1],[ 1, 1, 1],[-1, 1, 1]], color: [1.00, 0.85, 0.20] },
+      { corners: [[ 1,-1,-1],[-1,-1,-1],[-1, 1,-1],[ 1, 1,-1]], color: [0.90, 0.30, 0.90] },
+      { corners: [[-1,-1,-1],[-1,-1, 1],[-1, 1, 1],[-1, 1,-1]], color: [0.20, 0.90, 0.90] },
+      { corners: [[ 1,-1, 1],[ 1,-1,-1],[ 1, 1,-1],[ 1, 1, 1]], color: [1.00, 0.55, 0.15] },
+      { corners: [[-1, 1, 1],[ 1, 1, 1],[ 1, 1,-1],[-1, 1,-1]], color: [0.95, 0.95, 0.95] },
+      { corners: [[-1,-1,-1],[ 1,-1,-1],[ 1,-1, 1],[-1,-1, 1]], color: [0.55, 0.35, 0.95] },
+    ];
+    const cubeData = [];
+    for (const face of faces) {
+      for (const i of [0, 1, 2, 0, 2, 3]) {
+        const p = face.corners[i];
+        cubeData.push(p[0] * 0.5, p[1] * 0.5, p[2] * 0.5, ...face.color);
+      }
+    }
+    const cubeVertexCount = cubeData.length / 6;
 
-    // TODO(student) (d): once (a)-(c) work, try gl.blendFunc(gl.ONE, gl.ONE)
-    // (additive). In a comment, describe the result and whether draw order
-    // still matters. Your final page may use either mode.
+    const cubeVao = gl.createVertexArray();
+    gl.bindVertexArray(cubeVao);
+    const cubeBuffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, cubeBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(cubeData), gl.STATIC_DRAW);
+    const aCubePosition = gl.getAttribLocation(cubeProgram, "a_position");
+    const aCubeColor = gl.getAttribLocation(cubeProgram, "a_color");
+    gl.enableVertexAttribArray(aCubePosition);
+    gl.vertexAttribPointer(aCubePosition, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(aCubeColor);
+    gl.vertexAttribPointer(aCubeColor, 3, gl.FLOAT, false, 24, 12);
+    gl.bindVertexArray(null);
+    const uMvp = gl.getUniformLocation(cubeProgram, "u_mvp");
+    const uCubeAlpha = gl.getUniformLocation(cubeProgram, "u_alpha");
 
-    function render() {
+    // Blending is on so overlapping quads mix instead of painting over each other.
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+    // I also tried additive blending with the line below. The colors just add
+    // together, so every overlap gets brighter, and the spot where all three
+    // quads meet turns nearly white. Draw order no longer matters, and swapping
+    // the quads gives the exact same picture. This is because addition is
+    // commutative, so A + B is the same as B + A. Alpha also stops having any
+    // effect, since ONE ignores it. I kept regular alpha blending for the final page.
+    // gl.blendFunc(gl.ONE, gl.ONE);
+
+    gl.enable(gl.DEPTH_TEST);
+
+    let angle = 0;
+    let lastTime = 0;
+
+    function render(now) {
+      const dt = lastTime ? (now - lastTime) / 1000 : 0;
+      lastTime = now;
+      angle += dt * 0.9;
+
       const dpr = window.devicePixelRatio || 1;
       const w = Math.round(canvas.clientWidth * dpr);
       const h = Math.round(canvas.clientHeight * dpr);
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
       gl.viewport(0, 0, canvas.width, canvas.height);
 
-      gl.useProgram(program);
       gl.clearColor(0.07, 0.08, 0.10, 1.0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
+      // The quads are the opaque pass, so they go first with depth writes on.
+      gl.useProgram(program);
+      gl.bindVertexArray(quadVao);
+      gl.depthMask(true);
       for (const q of quads) {
         gl.uniform2f(uOffset, q.off[0], q.off[1]);
         gl.uniform3f(uColor, q.color[0], q.color[1], q.color[2]);
-        gl.uniform1f(uAlpha, 0.5); // TODO(student) (b): change the alpha
+        gl.uniform1f(uAlpha, 0.7);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
       }
 
-      // TODO(student) (c): add a spinning, partly transparent 3D cube. Bring in
-      // your Week 8 or Week 12 cube (its shaders, vertex data, perspective, and
-      // a requestAnimationFrame loop with dt). Enable gl.DEPTH_TEST and clear
-      // DEPTH_BUFFER_BIT as well. Draw opaque objects first, then the cube with
-      // gl.depthMask(false), then restore gl.depthMask(true). In a comment,
-      // explain what goes wrong if you skip depthMask(false).
+      // The transparent cube goes last with depth writes off, then I turn them back on.
+      // If I skip depthMask(false), the cube faces that happen to be drawn first
+      // write their depth, and any face behind them that gets drawn later fails
+      // the depth test and is thrown away even though it should show through.
+      // This is because the depth test doesn't know the front face is see-through.
+      // Which faces get drawn first relative to the camera keeps changing as the
+      // cube spins, so back faces pop in and out and the cube looks patchy.
+      const aspect = canvas.width / canvas.height;
+      const proj = perspective(Math.PI / 4, aspect, 0.1, 100);
+      const model = multiply(translation(0, 0, -3), multiply(rotationY(angle), rotationX(angle * 0.6)));
+      const mvp = multiply(proj, model);
+
+      gl.useProgram(cubeProgram);
+      gl.bindVertexArray(cubeVao);
+      gl.uniformMatrix4fv(uMvp, false, mvp);
+      gl.uniform1f(uCubeAlpha, 0.4);
+      gl.depthMask(false);
+      gl.drawArrays(gl.TRIANGLES, 0, cubeVertexCount);
+      gl.depthMask(true);
+      gl.bindVertexArray(null);
+
+      requestAnimationFrame(render);
     }
 
-    window.addEventListener("resize", render);
-    render();
+    requestAnimationFrame(render);
   </script>
 </body>
 </html>
