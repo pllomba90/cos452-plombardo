@@ -15,3 +15,4 @@ Links to GH Page releases:
 - https://pllomba90.github.io/cos452-plombardo/week11/index.html
 - https://pllomba90.github.io/cos452-plombardo/week12/index.html
 - https://pllomba90.github.io/cos452-plombardo/week13/index.html
+- https://pllomba90.github.io/cos452-plombardo/capstone/index.html
