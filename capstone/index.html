@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>COS 452 Capstone - Maze</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+  </style>
+</head>
+<body>
+  <canvas id="glcanvas"></canvas>
+
+  <!-- The vertex shader moves each vertex into clip space and passes world-space data on for lighting. -->
+  <script id="vs" type="x-shader/x-vertex">#version 300 es
+    in vec3 aPosition;
+    in vec3 aNormal;
+
+    uniform mat4 uModel;
+    uniform mat4 uView;
+    uniform mat4 uProjection;
+    uniform mat4 uNormalMatrix;
+
+    out vec3 vWorldPos;
+    out vec3 vNormal;
+
+    void main() {
+      vec4 worldPos = uModel * vec4(aPosition, 1.0);
+      vWorldPos = worldPos.xyz;
+      vNormal = mat3(uNormalMatrix) * aNormal;
+      gl_Position = uProjection * uView * worldPos;
+    }
+  </script>
+
+  <!-- The fragment shader uses simple ambient plus diffuse lighting from a single point light. -->
+  <script id="fs" type="x-shader/x-fragment">#version 300 es
+    precision highp float;
+
+    in vec3 vWorldPos;
+    in vec3 vNormal;
+
+    uniform vec3 uLightPos;
+    uniform vec3 uColor;
+
+    out vec4 fragColor;
+
+    void main() {
+      vec3 N = normalize(vNormal);
+      vec3 L = normalize(uLightPos - vWorldPos);
+
+      float ambient = 0.15;
+      float diffuse = max(dot(N, L), 0.0);
+
+      fragColor = vec4(uColor * (ambient + diffuse), 1.0);
+    }
+  </script>
+
+  <script>
+    // ================= Matrix helpers =================
+    // Matrices are Float32Arrays in column-major order, which is what WebGL expects.
+
+    const Mat4 = {
+      identity() {
+        return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+      },
+
+      multiply(a, b) {
+        const out = new Float32Array(16);
+        for (let col = 0; col < 4; col++) {
+          for (let row = 0; row < 4; row++) {
+            let sum = 0;
+            for (let k = 0; k < 4; k++) sum += a[k * 4 + row] * b[col * 4 + k];
+            out[col * 4 + row] = sum;
+          }
+        }
+        return out;
+      },
+
+      perspective(fovyRadians, aspect, near, far) {
+        const f = 1.0 / Math.tan(fovyRadians / 2);
+        const nf = 1 / (near - far);
+        return new Float32Array([
+          f / aspect, 0, 0, 0,
+          0, f, 0, 0,
+          0, 0, (far + near) * nf, -1,
+          0, 0, 2 * far * near * nf, 0,
+        ]);
+      },
+
+      lookAt(eye, target, up) {
+        let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+        let len = Math.hypot(zx, zy, zz); zx /= len; zy /= len; zz /= len;
+        let xx = up[1] * zz - up[2] * zy, xy = up[2] * zx - up[0] * zz, xz = up[0] * zy - up[1] * zx;
+        len = Math.hypot(xx, xy, xz); xx /= len; xy /= len; xz /= len;
+        const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+        return new Float32Array([
+          xx, yx, zx, 0,
+          xy, yy, zy, 0,
+          xz, yz, zz, 0,
+          -(xx * eye[0] + xy * eye[1] + xz * eye[2]),
+          -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
+          -(zx * eye[0] + zy * eye[1] + zz * eye[2]),
+          1,
+        ]);
+      },
+
+      translation(x, y, z) {
+        const m = Mat4.identity();
+        m[12] = x; m[13] = y; m[14] = z;
+        return m;
+      },
+
+      scaling(x, y, z) {
+        const m = Mat4.identity();
+        m[0] = x; m[5] = y; m[10] = z;
+        return m;
+      },
+
+      transpose(m) {
+        const out = new Float32Array(16);
+        for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) out[c * 4 + r] = m[r * 4 + c];
+        return out;
+      },
+
+      invert(m) {
+        const inv = new Float32Array(16);
+        inv[0] = m[5]*m[10]*m[15] - m[5]*m[11]*m[14] - m[9]*m[6]*m[15] + m[9]*m[7]*m[14] + m[13]*m[6]*m[11] - m[13]*m[7]*m[10];
+        inv[4] = -m[4]*m[10]*m[15] + m[4]*m[11]*m[14] + m[8]*m[6]*m[15] - m[8]*m[7]*m[14] - m[12]*m[6]*m[11] + m[12]*m[7]*m[10];
+        inv[8] = m[4]*m[9]*m[15] - m[4]*m[11]*m[13] - m[8]*m[5]*m[15] + m[8]*m[7]*m[13] + m[12]*m[5]*m[11] - m[12]*m[7]*m[9];
+        inv[12] = -m[4]*m[9]*m[14] + m[4]*m[10]*m[13] + m[8]*m[5]*m[14] - m[8]*m[6]*m[13] - m[12]*m[5]*m[10] + m[12]*m[6]*m[9];
+        inv[1] = -m[1]*m[10]*m[15] + m[1]*m[11]*m[14] + m[9]*m[2]*m[15] - m[9]*m[3]*m[14] - m[13]*m[2]*m[11] + m[13]*m[3]*m[10];
+        inv[5] = m[0]*m[10]*m[15] - m[0]*m[11]*m[14] - m[8]*m[2]*m[15] + m[8]*m[3]*m[14] + m[12]*m[2]*m[11] - m[12]*m[3]*m[10];
+        inv[9] = -m[0]*m[9]*m[15] + m[0]*m[11]*m[13] + m[8]*m[1]*m[15] - m[8]*m[3]*m[13] - m[12]*m[1]*m[11] + m[12]*m[3]*m[9];
+        inv[13] = m[0]*m[9]*m[14] - m[0]*m[10]*m[13] - m[8]*m[1]*m[14] + m[8]*m[2]*m[13] + m[12]*m[1]*m[10] - m[12]*m[2]*m[9];
+        inv[2] = m[1]*m[6]*m[15] - m[1]*m[7]*m[14] - m[5]*m[2]*m[15] + m[5]*m[3]*m[14] + m[13]*m[2]*m[7] - m[13]*m[3]*m[6];
+        inv[6] = -m[0]*m[6]*m[15] + m[0]*m[7]*m[14] + m[4]*m[2]*m[15] - m[4]*m[3]*m[14] - m[12]*m[2]*m[7] + m[12]*m[3]*m[6];
+        inv[10] = m[0]*m[5]*m[15] - m[0]*m[7]*m[13] - m[4]*m[1]*m[15] + m[4]*m[3]*m[13] + m[12]*m[1]*m[7] - m[12]*m[3]*m[5];
+        inv[14] = -m[0]*m[5]*m[14] + m[0]*m[6]*m[13] + m[4]*m[1]*m[14] - m[4]*m[2]*m[13] - m[12]*m[1]*m[6] + m[12]*m[2]*m[5];
+        inv[3] = -m[1]*m[6]*m[11] + m[1]*m[7]*m[10] + m[5]*m[2]*m[11] - m[5]*m[3]*m[10] - m[9]*m[2]*m[7] + m[9]*m[3]*m[6];
+        inv[7] = m[0]*m[6]*m[11] - m[0]*m[7]*m[10] - m[4]*m[2]*m[11] + m[4]*m[3]*m[10] + m[8]*m[2]*m[7] - m[8]*m[3]*m[6];
+        inv[11] = -m[0]*m[5]*m[11] + m[0]*m[7]*m[9] + m[4]*m[1]*m[11] - m[4]*m[3]*m[9] - m[8]*m[1]*m[7] + m[8]*m[3]*m[5];
+        inv[15] = m[0]*m[5]*m[10] - m[0]*m[6]*m[9] - m[4]*m[1]*m[10] + m[4]*m[2]*m[9] + m[8]*m[1]*m[6] - m[8]*m[2]*m[5];
+        const det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
+        for (let i = 0; i < 16; i++) inv[i] /= det;
+        return inv;
+      },
+
+      // The normal matrix is the inverse-transpose of the model matrix.
+      // This keeps normals perpendicular to surfaces even when a model is scaled unevenly.
+      normalMatrix(m) {
+        return Mat4.transpose(Mat4.invert(m));
+      },
+    };
+
+    // ================= WebGL setup =================
+
+    const canvas = document.getElementById("glcanvas");
+    const gl = canvas.getContext("webgl2");
+    if (!gl) {
+      document.body.innerHTML = "<p style='color:white'>WebGL2 is not supported in this browser.</p>";
+      throw new Error("WebGL2 not supported");
+    }
+
+    function compileShader(type, source) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source.trim());
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+        throw new Error("Shader compile error:\n" + gl.getShaderInfoLog(shader));
+      }
+      return shader;
+    }
+
+    function createProgram(vsId, fsId) {
+      const program = gl.createProgram();
+      gl.attachShader(program, compileShader(gl.VERTEX_SHADER, document.getElementById(vsId).text));
+      gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, document.getElementById(fsId).text));
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        throw new Error("Program link error:\n" + gl.getProgramInfoLog(program));
+      }
+      return program;
+    }
+
+    const program = createProgram("vs", "fs");
+    gl.useProgram(program);
+
+    // Every uniform is looked up once at startup so the render loop does not repeat the lookups.
+    const uniforms = {};
+    for (const name of ["uModel", "uView", "uProjection", "uNormalMatrix", "uLightPos", "uColor"]) {
+      uniforms[name] = gl.getUniformLocation(program, name);
+    }
+
+    // ================= Cube geometry =================
+    // Each face has its own 4 vertices so each face can have its own flat normal.
+
+    function createCube() {
+      const faces = [
+        { n: [0, 0, 1],  v: [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]] },
+        { n: [0, 0, -1], v: [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]] },
+        { n: [0, 1, 0],  v: [[-1, 1, 1], [1, 1, 1], [1, 1, -1], [-1, 1, -1]] },
+        { n: [0, -1, 0], v: [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1]] },
+        { n: [1, 0, 0],  v: [[1, -1, 1], [1, -1, -1], [1, 1, -1], [1, 1, 1]] },
+        { n: [-1, 0, 0], v: [[-1, -1, -1], [-1, -1, 1], [-1, 1, 1], [-1, 1, -1]] },
+      ];
+      const positions = [], normals = [], indices = [];
+      faces.forEach((face, i) => {
+        face.v.forEach((p) => { positions.push(...p); normals.push(...face.n); });
+        const base = i * 4;
+        indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      });
+      return {
+        positions: new Float32Array(positions),
+        normals: new Float32Array(normals),
+        indices: new Uint16Array(indices),
+      };
+    }
+
+    // A VAO remembers the buffer bindings and attribute layout, so drawing later is one bind call.
+    function createMesh(geometry) {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+
+      const attach = (data, attribName, size) => {
+        const buffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+        const loc = gl.getAttribLocation(program, attribName);
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+      };
+      attach(geometry.positions, "aPosition", 3);
+      attach(geometry.normals, "aNormal", 3);
+
+      const ibo = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geometry.indices, gl.STATIC_DRAW);
+
+      gl.bindVertexArray(null);
+      return { vao, count: geometry.indices.length };
+    }
+
+    const cube = createMesh(createCube());
+
+    // ================= Rendering =================
+
+    // The drawing buffer is matched to the displayed size so the image stays sharp.
+    function resize() {
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.floor(canvas.clientWidth * dpr);
+      const h = Math.floor(canvas.clientHeight * dpr);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      gl.viewport(0, 0, canvas.width, canvas.height);
+    }
+
+    function drawMesh(mesh, model, color) {
+      gl.uniformMatrix4fv(uniforms.uModel, false, model);
+      gl.uniformMatrix4fv(uniforms.uNormalMatrix, false, Mat4.normalMatrix(model));
+      gl.uniform3fv(uniforms.uColor, color);
+      gl.bindVertexArray(mesh.vao);
+      gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
+    }
+
+    gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.CULL_FACE);
+    gl.clearColor(0.0, 0.0, 0.0, 1.0);
+
+    function render() {
+      resize();
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      // For now the camera is fixed and looks at the origin from above and to the side.
+      const eye = [4, 4, 6];
+      const projection = Mat4.perspective(Math.PI / 3, canvas.width / canvas.height, 0.05, 100);
+      const view = Mat4.lookAt(eye, [0, 0, 0], [0, 1, 0]);
+
+      gl.uniformMatrix4fv(uniforms.uProjection, false, projection);
+      gl.uniformMatrix4fv(uniforms.uView, false, view);
+      gl.uniform3fv(uniforms.uLightPos, [3, 5, 4]);
+
+      // A single test cube confirms the pipeline works before the maze is added.
+      drawMesh(cube, Mat4.identity(), [0.75, 0.7, 0.6]);
+
+      requestAnimationFrame(render);
+    }
+
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
