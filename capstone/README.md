@@ -1,16 +1,19 @@
-## Capstone Proposal/Plan
-    I am planning on building a simple maze program for my capstone project for this semester. It will build off of a base cube
-    code file that came from earlier in the semester. 
-    My base goals are as follows:
-        - Basic route with a finish line and alert
-        - Controled via the arrow keys or {W, A, S, D}
-        - Lighted as if by a headlamp or POV spotlight
-    
-    My stretch goals are:
-        - Randomly generated walls (a different run every time)
-        - Restart capabilities if truly lost by pressing "R"
-        - Option for a hint if you get truly lost
-    
-    The link to the Github pages live deployment is below:
-        https://pllomba90.github.io/cos452-plombardo/capstone/index.html
-        
+# COS 452 Capstone: First-Person Maze
+
+**Live demo:** https://pllomba90.github.io/cos452-plombardo/capstone/
+
+## Proposal
+
+For my capstone I am building a simple first-person maze in WebGL2, building on the cube code
+from earlier in the semester. The player walks through the maze using the arrow keys or W/A/S/D,
+and the only light comes from a headlamp-style light that moves with the camera, so nearby walls
+are lit and distant ones fade into darkness. Reaching the finish shows a message that the player
+has escaped. The project uses model, view and projection transformations, a first-person camera
+built with lookAt, per-fragment Phong lighting with distance falloff, and grid-based collision
+detection.
+
+## What I Would Improve With More Time
+
+- Randomly generated walls so every run is different
+- Pressing "R" to restart if you get lost
+- An optional hint for when you are truly lost
