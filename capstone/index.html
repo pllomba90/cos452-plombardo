@@ -152,6 +152,32 @@
       },
     };
 
+    // ================= Maze layout =================
+    // Each '#' is a wall, 'S' is the start and 'E' is the exit. Every cell is 2 units wide,
+    // which matches the size of the unit cube (it spans -1 to 1 on each axis).
+
+    const MAZE = [
+      "###########",
+      "#S  #     #",
+      "# # # ### #",
+      "# #   #   #",
+      "# ##### # #",
+      "#     # # #",
+      "##### # # #",
+      "#   # # # #",
+      "# # # ### #",
+      "# #      E#",
+      "###########",
+    ];
+    const CELL = 2;
+
+    const wallCells = [];
+    MAZE.forEach((line, row) => {
+      [...line].forEach((ch, col) => {
+        if (ch === "#") wallCells.push([col, row]);
+      });
+    });
+
     // ================= WebGL setup =================
 
     const canvas = document.getElementById("glcanvas");
@@ -242,6 +268,18 @@
 
     const cube = createMesh(createCube());
 
+    // ================= Scene objects =================
+    // The model matrices never change, so they are built once here instead of every frame.
+
+    const wallModels = wallCells.map(([col, row]) => Mat4.translation(col * CELL, 0, row * CELL));
+
+    const mazeWidth = MAZE[0].length * CELL;
+    const mazeDepth = MAZE.length * CELL;
+    const floorModel = Mat4.multiply(
+      Mat4.translation(mazeWidth / 2 - 1, -1.05, mazeDepth / 2 - 1),
+      Mat4.scaling(mazeWidth / 2, 0.05, mazeDepth / 2)
+    );
+
     // ================= Rendering =================
 
     // The drawing buffer is matched to the displayed size so the image stays sharp.
@@ -272,17 +310,18 @@
       resize();
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-      // For now the camera is fixed and looks at the origin from above and to the side.
-      const eye = [4, 4, 6];
+      // For now the camera is fixed above the maze so the whole layout can be checked at once.
+      const eye = [mazeWidth / 2 - 1, 20, mazeDepth + 6];
+      const target = [mazeWidth / 2 - 1, -1, mazeDepth / 2 - 1];
       const projection = Mat4.perspective(Math.PI / 3, canvas.width / canvas.height, 0.05, 100);
-      const view = Mat4.lookAt(eye, [0, 0, 0], [0, 1, 0]);
+      const view = Mat4.lookAt(eye, target, [0, 1, 0]);
 
       gl.uniformMatrix4fv(uniforms.uProjection, false, projection);
       gl.uniformMatrix4fv(uniforms.uView, false, view);
-      gl.uniform3fv(uniforms.uLightPos, [3, 5, 4]);
+      gl.uniform3fv(uniforms.uLightPos, [mazeWidth / 2, 12, mazeDepth / 2 - 4]);
 
-      // A single test cube confirms the pipeline works before the maze is added.
-      drawMesh(cube, Mat4.identity(), [0.75, 0.7, 0.6]);
+      for (const model of wallModels) drawMesh(cube, model, [0.75, 0.7, 0.6]);
+      drawMesh(cube, floorModel, [0.35, 0.35, 0.4]);
 
       requestAnimationFrame(render);
     }
