@@ -171,10 +171,12 @@
     ];
     const CELL = 2;
 
+    let startCell = null;
     const wallCells = [];
     MAZE.forEach((line, row) => {
       [...line].forEach((ch, col) => {
         if (ch === "#") wallCells.push([col, row]);
+        if (ch === "S") startCell = [col, row];
       });
     });
 
@@ -280,6 +282,34 @@
       Mat4.scaling(mazeWidth / 2, 0.05, mazeDepth / 2)
     );
 
+    // ================= First-person camera and movement =================
+
+    const player = {
+      x: startCell[0] * CELL,
+      z: startCell[1] * CELL,
+      yaw: 0,           // A yaw of 0 faces down the +z axis.
+      eyeHeight: 0.1,
+      moveSpeed: 3.0,   // units per second
+      turnSpeed: 2.0,   // radians per second
+    };
+
+    const keys = {};
+    window.addEventListener("keydown", (e) => { keys[e.key.toLowerCase()] = true; });
+    window.addEventListener("keyup", (e) => { keys[e.key.toLowerCase()] = false; });
+
+    // There is no collision yet, so the player can walk straight through walls.
+    function updatePlayer(dt) {
+      if (keys["a"] || keys["arrowleft"]) player.yaw += player.turnSpeed * dt;
+      if (keys["d"] || keys["arrowright"]) player.yaw -= player.turnSpeed * dt;
+
+      let step = 0;
+      if (keys["w"] || keys["arrowup"]) step += player.moveSpeed * dt;
+      if (keys["s"] || keys["arrowdown"]) step -= player.moveSpeed * dt;
+
+      player.x += Math.sin(player.yaw) * step;
+      player.z += Math.cos(player.yaw) * step;
+    }
+
     // ================= Rendering =================
 
     // The drawing buffer is matched to the displayed size so the image stays sharp.
@@ -306,18 +336,27 @@
     gl.enable(gl.CULL_FACE);
     gl.clearColor(0.0, 0.0, 0.0, 1.0);
 
-    function render() {
+    let lastTime = 0;
+    function render(timeMs) {
+      // Delta time keeps movement speed the same no matter the frame rate.
+      // It is capped so a long pause, like switching tabs, cannot cause one huge jump.
+      const dt = Math.min((timeMs - lastTime) * 0.001, 0.05);
+      lastTime = timeMs;
+
+      updatePlayer(dt);
       resize();
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-      // For now the camera is fixed above the maze so the whole layout can be checked at once.
-      const eye = [mazeWidth / 2 - 1, 20, mazeDepth + 6];
-      const target = [mazeWidth / 2 - 1, -1, mazeDepth / 2 - 1];
+      // The camera sits at the player's eye and looks in the direction the player is facing.
+      const eye = [player.x, player.eyeHeight, player.z];
+      const target = [player.x + Math.sin(player.yaw), player.eyeHeight, player.z + Math.cos(player.yaw)];
       const projection = Mat4.perspective(Math.PI / 3, canvas.width / canvas.height, 0.05, 100);
       const view = Mat4.lookAt(eye, target, [0, 1, 0]);
 
       gl.uniformMatrix4fv(uniforms.uProjection, false, projection);
       gl.uniformMatrix4fv(uniforms.uView, false, view);
+
+      // For now the light hangs high above the middle of the maze. It becomes a headlamp later.
       gl.uniform3fv(uniforms.uLightPos, [mazeWidth / 2, 12, mazeDepth / 2 - 4]);
 
       for (const model of wallModels) drawMesh(cube, model, [0.75, 0.7, 0.6]);
