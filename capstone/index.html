@@ -388,7 +388,10 @@
       gl.uniformMatrix4fv(uniforms.uProjection, false, projection);
       gl.uniformMatrix4fv(uniforms.uView, false, view);
 
+
       // For now the light hangs high above the middle of the maze. It becomes a headlamp later.
+      // For now the light hangs high above the middle of the maze. Try to make it a headlamp later. Post
+
       gl.uniform3fv(uniforms.uLightPos, [mazeWidth / 2, 12, mazeDepth / 2 - 4]);
 
       for (const model of wallModels) drawMesh(cube, model, [0.75, 0.7, 0.6]);
