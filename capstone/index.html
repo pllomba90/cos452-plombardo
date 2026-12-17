@@ -14,9 +14,11 @@
 </head>
 <body>
   <canvas id="glcanvas"></canvas>
+  <!-- This message stays hidden until the player reaches the exit cell. -->
   <div id="message">You escaped!</div>
 
-  <!-- The vertex shader moves each vertex into clip space and passes world-space data on for lighting. -->
+  <!-- Vertex shader. It moves each vertex into world space for the lighting math and then into
+       clip space for drawing. -->
   <script id="vs" type="x-shader/x-vertex">#version 300 es
     in vec3 aPosition;
     in vec3 aNormal;
@@ -32,13 +34,15 @@
     void main() {
       vec4 worldPos = uModel * vec4(aPosition, 1.0);
       vWorldPos = worldPos.xyz;
+      // I use the normal matrix here instead of the model matrix because the floor is scaled
+      // unevenly, and the model matrix would tilt its normals the wrong way.
       vNormal = mat3(uNormalMatrix) * aNormal;
       gl_Position = uProjection * uView * worldPos;
     }
   </script>
 
-  <!-- The fragment shader does per-pixel Phong lighting. The light sits at the camera like a
-       headlamp, and attenuation makes far-away walls fade into the dark. -->
+  <!-- Fragment shader. It does Phong lighting per pixel, with the light placed at the camera so it
+       works like a headlamp. -->
   <script id="fs" type="x-shader/x-fragment">#version 300 es
     precision highp float;
 
@@ -52,6 +56,7 @@
     out vec4 fragColor;
 
     void main() {
+      // The normal gets normalized again because interpolating between vertices can shorten it.
       vec3 N = normalize(vNormal);
       vec3 toLight = uLightPos - vWorldPos;
       float dist = length(toLight);
@@ -62,22 +67,26 @@
       float ambient = 0.08;
       float diffuse = max(dot(N, L), 0.0);
       float specular = pow(max(dot(R, V), 0.0), 32.0) * 0.3;
+
+      // Attenuation makes the light weaker with distance, so walls far down a hallway fade into
+      // the dark instead of being lit as brightly as the ones right next to you.
       float attenuation = 1.0 / (1.0 + 0.05 * dist * dist);
 
+      // Ambient is left out of the attenuation so nothing ever goes completely black.
       vec3 color = uColor * ambient + (uColor * diffuse + vec3(specular)) * attenuation;
       fragColor = vec4(color, 1.0);
     }
   </script>
 
   <script>
-    
-    // Matrices are Float32Arrays in column-major order, which is what WebGL expects.
-
+    // These are my matrix helpers. Every matrix is a Float32Array of 16 values in column-major
+    // order, since that is the layout WebGL expects when a matrix is sent to a shader.
     const Mat4 = {
       identity() {
         return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
       },
 
+      // This returns a * b, so b is applied first and a second.
       multiply(a, b) {
         const out = new Float32Array(16);
         for (let col = 0; col < 4; col++) {
@@ -90,6 +99,7 @@
         return out;
       },
 
+      // This builds the perspective projection, which makes things farther away look smaller.
       perspective(fovyRadians, aspect, near, far) {
         const f = 1.0 / Math.tan(fovyRadians / 2);
         const nf = 1 / (near - far);
@@ -101,6 +111,9 @@
         ]);
       },
 
+      // This builds the view matrix for a camera at eye looking toward target. It works out the
+      // camera's own x, y and z axes, then moves the whole world so the camera ends up at the
+      // origin looking down -z.
       lookAt(eye, target, up) {
         let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
         let len = Math.hypot(zx, zy, zz); zx /= len; zy /= len; zz /= len;
@@ -136,6 +149,7 @@
         return out;
       },
 
+      // This is a general 4x4 inverse using cofactors. It is only needed for the normal matrix.
       invert(m) {
         const inv = new Float32Array(16);
         inv[0] = m[5]*m[10]*m[15] - m[5]*m[11]*m[14] - m[9]*m[6]*m[15] + m[9]*m[7]*m[14] + m[13]*m[6]*m[11] - m[13]*m[7]*m[10];
@@ -159,17 +173,16 @@
         return inv;
       },
 
-      // The normal matrix is the inverse-transpose of the model matrix.
-      // This keeps normals perpendicular to surfaces even when a model is scaled unevenly.
+      // The normal matrix is the inverse-transpose of the model matrix. This keeps normals
+      // perpendicular to their surfaces even when an object is stretched more in one direction.
       normalMatrix(m) {
         return Mat4.transpose(Mat4.invert(m));
       },
     };
 
- 
-    // Each '#' is a wall, 'S' is the start and 'E' is the exit. Every cell is 2 units wide,
-    // which matches the size of the unit cube (it spans -1 to 1 on each axis).
-
+    // This is the maze layout. A '#' is a wall, 'S' is where the player starts and 'E' is the
+    // exit. Each cell is 2 units wide, which matches my cube since it runs from -1 to 1 on every
+    // axis. That way a wall at grid cell (col, row) just gets moved to (col * 2, 0, row * 2).
     const MAZE = [
       "###########",
       "#S  #     #",
@@ -185,6 +198,7 @@
     ];
     const CELL = 2;
 
+    // I go through the grid once at startup to find every wall and the start and exit cells.
     let startCell = null, exitCell = null;
     const wallCells = [];
     MAZE.forEach((line, row) => {
@@ -196,13 +210,12 @@
     });
 
     function isWall(col, row) {
-      // Anything outside the grid counts as a wall so the player can never leave the maze.
+      // Anything outside the grid counts as a wall, so the player can never walk off the map.
       if (row < 0 || row >= MAZE.length || col < 0 || col >= MAZE[row].length) return true;
       return MAZE[row][col] === "#";
     }
 
-  
-
+    // This sets up WebGL2 and stops with a message if the browser does not support it.
     const canvas = document.getElementById("glcanvas");
     const gl = canvas.getContext("webgl2");
     if (!gl) {
@@ -210,6 +223,8 @@
       throw new Error("WebGL2 not supported");
     }
 
+    // This compiles one shader and throws the error log if it fails, so shader typos show up in
+    // the console instead of just giving a black screen.
     function compileShader(type, source) {
       const shader = gl.createShader(type);
       gl.shaderSource(shader, source.trim());
@@ -220,6 +235,7 @@
       return shader;
     }
 
+    // This pulls the shader source out of the script tags above and links it into one program.
     function createProgram(vsId, fsId) {
       const program = gl.createProgram();
       gl.attachShader(program, compileShader(gl.VERTEX_SHADER, document.getElementById(vsId).text));
@@ -234,16 +250,17 @@
     const program = createProgram("vs", "fs");
     gl.useProgram(program);
 
-    // Every uniform is looked up once at startup so the render loop does not repeat the lookups.
+    // I look up every uniform location once here so the render loop does not have to do it
+    // again every frame.
     const uniforms = {};
     for (const name of ["uModel", "uView", "uProjection", "uNormalMatrix",
                         "uLightPos", "uCameraPos", "uColor"]) {
       uniforms[name] = gl.getUniformLocation(program, name);
     }
 
-
-    // Each face has its own 4 vertices so each face can have its own flat normal.
-
+    // This builds the cube. Each face gets its own 4 vertices instead of sharing corners with the
+    // other faces. This is because a shared corner can only have one normal, and I want every
+    // face to have its own flat normal so the lighting shows hard edges.
     function createCube() {
       const faces = [
         { n: [0, 0, 1],  v: [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]] },
@@ -256,6 +273,7 @@
       const positions = [], normals = [], indices = [];
       faces.forEach((face, i) => {
         face.v.forEach((p) => { positions.push(...p); normals.push(...face.n); });
+        // Each face is drawn as two triangles that share the face's first and third corners.
         const base = i * 4;
         indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
       });
@@ -266,7 +284,8 @@
       };
     }
 
-    // A VAO remembers the buffer bindings and attribute layout, so drawing later is one bind call.
+    // This uploads the geometry to the GPU. The VAO remembers which buffers are bound and how the
+    // attributes are laid out, so drawing the mesh later only takes one bind call.
     function createMesh(geometry) {
       const vao = gl.createVertexArray();
       gl.bindVertexArray(vao);
@@ -290,13 +309,14 @@
       return { vao, count: geometry.indices.length };
     }
 
+    // Every object in the scene is this same cube with a different model matrix.
     const cube = createMesh(createCube());
 
-  
-    // The model matrices never change, so they are built once here instead of every frame.
-
+    // None of these objects move, so I build their model matrices once here instead of every frame.
     const wallModels = wallCells.map(([col, row]) => Mat4.translation(col * CELL, 0, row * CELL));
 
+    // The floor is one cube squashed flat and stretched to cover the whole maze. It sits just
+    // under the bottom of the walls.
     const mazeWidth = MAZE[0].length * CELL;
     const mazeDepth = MAZE.length * CELL;
     const floorModel = Mat4.multiply(
@@ -304,11 +324,11 @@
       Mat4.scaling(mazeWidth / 2, 0.05, mazeDepth / 2)
     );
 
+    // The exit marker is a small green block sitting on the floor of the exit cell.
     const exitModel = Mat4.multiply(
       Mat4.translation(exitCell[0] * CELL, -0.7, exitCell[1] * CELL),
       Mat4.scaling(0.4, 0.3, 0.4)
     );
-
 
     const player = {
       x: startCell[0] * CELL,
@@ -321,11 +341,15 @@
     };
     let escaped = false;
 
+    // I keep track of which keys are held down instead of moving on each keydown event. This is
+    // because keydown repeats with a delay, which makes movement stutter.
     const keys = {};
     window.addEventListener("keydown", (e) => { keys[e.key.toLowerCase()] = true; });
     window.addEventListener("keyup", (e) => { keys[e.key.toLowerCase()] = false; });
 
-    // The player is treated as a small square, and all four corners are checked against the grid.
+    // This checks whether the player would overlap a wall at position (x, z). The player is
+    // treated as a small square, and if any of its four corners lands in a wall cell, the move
+    // is blocked.
     function blocked(x, z) {
       const r = player.radius;
       for (const [dx, dz] of [[-r, -r], [r, -r], [-r, r], [r, r]]) {
@@ -335,9 +359,11 @@
     }
 
     function updatePlayer(dt) {
+      // A and D (or the left and right arrows) turn the player.
       if (keys["a"] || keys["arrowleft"]) player.yaw += player.turnSpeed * dt;
       if (keys["d"] || keys["arrowright"]) player.yaw -= player.turnSpeed * dt;
 
+      // W and S (or the up and down arrows) move forward and back along the direction I am facing.
       let step = 0;
       if (keys["w"] || keys["arrowup"]) step += player.moveSpeed * dt;
       if (keys["s"] || keys["arrowdown"]) step -= player.moveSpeed * dt;
@@ -345,10 +371,13 @@
       const nextX = player.x + Math.sin(player.yaw) * step;
       const nextZ = player.z + Math.cos(player.yaw) * step;
 
-      // X and Z are checked separately so the player slides along a wall instead of sticking to it.
+      // X and Z are checked separately. This is because if I checked them together, walking into
+      // a wall at an angle would stop the player completely, but this way the part of the move
+      // that is not blocked still goes through and the player slides along the wall.
       if (!blocked(nextX, player.z)) player.x = nextX;
       if (!blocked(player.x, nextZ)) player.z = nextZ;
 
+      // When the player's grid cell matches the exit, the win message is shown once.
       const col = Math.round(player.x / CELL), row = Math.round(player.z / CELL);
       if (!escaped && col === exitCell[0] && row === exitCell[1]) {
         escaped = true;
@@ -356,8 +385,8 @@
       }
     }
 
-
-    // The drawing buffer is matched to the displayed size so the image stays sharp.
+    // This matches the canvas drawing size to its size on screen so the image does not look
+    // blurry, including on high-DPI displays.
     function resize() {
       const dpr = window.devicePixelRatio || 1;
       const w = Math.floor(canvas.clientWidth * dpr);
@@ -369,6 +398,7 @@
       gl.viewport(0, 0, canvas.width, canvas.height);
     }
 
+    // This sends one object's model matrix, normal matrix and color to the shaders and draws it.
     function drawMesh(mesh, model, color) {
       gl.uniformMatrix4fv(uniforms.uModel, false, model);
       gl.uniformMatrix4fv(uniforms.uNormalMatrix, false, Mat4.normalMatrix(model));
@@ -377,14 +407,16 @@
       gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
     }
 
+    // Depth testing makes closer walls hide the ones behind them. Back-face culling skips the
+    // inside faces of the cubes since they can never be seen.
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.CULL_FACE);
     gl.clearColor(0.0, 0.0, 0.0, 1.0);
 
     let lastTime = 0;
     function render(timeMs) {
-      // Delta time keeps movement speed the same no matter the frame rate.
-      // It is capped so a long pause, like switching tabs, cannot launch the player through a wall.
+      // Delta time keeps the movement speed the same no matter the frame rate. It is capped so a
+      // long pause, like switching tabs, cannot make one huge step that jumps through a wall.
       const dt = Math.min((timeMs - lastTime) * 0.001, 0.05);
       lastTime = timeMs;
 
@@ -392,7 +424,7 @@
       resize();
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-      // The camera sits at the player's eye and looks in the direction the player is facing.
+      // The camera sits at the player's eye and looks one unit ahead in the direction they face.
       const eye = [player.x, player.eyeHeight, player.z];
       const target = [player.x + Math.sin(player.yaw), player.eyeHeight, player.z + Math.cos(player.yaw)];
       const projection = Mat4.perspective(Math.PI / 3, canvas.width / canvas.height, 0.05, 100);
@@ -401,7 +433,7 @@
       gl.uniformMatrix4fv(uniforms.uProjection, false, projection);
       gl.uniformMatrix4fv(uniforms.uView, false, view);
 
-      // The light is placed at the eye so it works like a headlamp.
+      // The light goes at the same spot as the camera, which is what makes it act like a headlamp.
       gl.uniform3fv(uniforms.uCameraPos, eye);
       gl.uniform3fv(uniforms.uLightPos, eye);
 
