@@ -37,7 +37,8 @@
     }
   </script>
 
-  <!-- The fragment shader uses simple ambient plus diffuse lighting from a single point light. -->
+  <!-- The fragment shader does per-pixel Phong lighting. The light sits at the camera like a
+       headlamp, and attenuation makes far-away walls fade into the dark. -->
   <script id="fs" type="x-shader/x-fragment">#version 300 es
     precision highp float;
 
@@ -45,22 +46,31 @@
     in vec3 vNormal;
 
     uniform vec3 uLightPos;
+    uniform vec3 uCameraPos;
     uniform vec3 uColor;
 
     out vec4 fragColor;
 
     void main() {
       vec3 N = normalize(vNormal);
-      vec3 L = normalize(uLightPos - vWorldPos);
+      vec3 toLight = uLightPos - vWorldPos;
+      float dist = length(toLight);
+      vec3 L = toLight / dist;
+      vec3 V = normalize(uCameraPos - vWorldPos);
+      vec3 R = reflect(-L, N);
 
-      float ambient = 0.15;
+      float ambient = 0.08;
       float diffuse = max(dot(N, L), 0.0);
+      float specular = pow(max(dot(R, V), 0.0), 32.0) * 0.3;
+      float attenuation = 1.0 / (1.0 + 0.05 * dist * dist);
 
-      fragColor = vec4(uColor * (ambient + diffuse), 1.0);
+      vec3 color = uColor * ambient + (uColor * diffuse + vec3(specular)) * attenuation;
+      fragColor = vec4(color, 1.0);
     }
   </script>
 
   <script>
+    
     // Matrices are Float32Arrays in column-major order, which is what WebGL expects.
 
     const Mat4 = {
@@ -156,6 +166,7 @@
       },
     };
 
+ 
     // Each '#' is a wall, 'S' is the start and 'E' is the exit. Every cell is 2 units wide,
     // which matches the size of the unit cube (it spans -1 to 1 on each axis).
 
@@ -190,6 +201,7 @@
       return MAZE[row][col] === "#";
     }
 
+  
 
     const canvas = document.getElementById("glcanvas");
     const gl = canvas.getContext("webgl2");
@@ -224,11 +236,12 @@
 
     // Every uniform is looked up once at startup so the render loop does not repeat the lookups.
     const uniforms = {};
-    for (const name of ["uModel", "uView", "uProjection", "uNormalMatrix", "uLightPos", "uColor"]) {
+    for (const name of ["uModel", "uView", "uProjection", "uNormalMatrix",
+                        "uLightPos", "uCameraPos", "uColor"]) {
       uniforms[name] = gl.getUniformLocation(program, name);
     }
 
-    // ================= Cube geometry =================
+
     // Each face has its own 4 vertices so each face can have its own flat normal.
 
     function createCube() {
@@ -279,6 +292,7 @@
 
     const cube = createMesh(createCube());
 
+  
     // The model matrices never change, so they are built once here instead of every frame.
 
     const wallModels = wallCells.map(([col, row]) => Mat4.translation(col * CELL, 0, row * CELL));
@@ -342,7 +356,6 @@
       }
     }
 
- 
 
     // The drawing buffer is matched to the displayed size so the image stays sharp.
     function resize() {
@@ -388,8 +401,9 @@
       gl.uniformMatrix4fv(uniforms.uProjection, false, projection);
       gl.uniformMatrix4fv(uniforms.uView, false, view);
 
-      // For now the light hangs high above the middle of the maze. It becomes a headlamp later.
-      gl.uniform3fv(uniforms.uLightPos, [mazeWidth / 2, 12, mazeDepth / 2 - 4]);
+      // The light is placed at the eye so it works like a headlamp.
+      gl.uniform3fv(uniforms.uCameraPos, eye);
+      gl.uniform3fv(uniforms.uLightPos, eye);
 
       for (const model of wallModels) drawMesh(cube, model, [0.75, 0.7, 0.6]);
       drawMesh(cube, floorModel, [0.35, 0.35, 0.4]);
