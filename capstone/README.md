@@ -12,6 +12,15 @@ has escaped. The project uses model, view and projection transformations, a firs
 built with lookAt, per-fragment Phong lighting with distance falloff, and grid-based collision
 detection.
 
+## Controls
+
+| Input | Action |
+|---|---|
+| W / Up arrow | Move forward |
+| S / Down arrow | Move backward |
+| A / Left arrow | Turn left |
+| D / Right arrow | Turn right |
+
 ## What I Would Improve With More Time
 
 - Randomly generated walls so every run is different

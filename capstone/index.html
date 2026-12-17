@@ -6,10 +6,15 @@
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
     canvas { display: block; width: 100vw; height: 100vh; }
+    #message {
+      position: absolute; top: 40%; width: 100%; text-align: center;
+      font: bold 48px sans-serif; color: #6f6; display: none;
+    }
   </style>
 </head>
 <body>
   <canvas id="glcanvas"></canvas>
+  <div id="message">You escaped!</div>
 
   <!-- The vertex shader moves each vertex into clip space and passes world-space data on for lighting. -->
   <script id="vs" type="x-shader/x-vertex">#version 300 es
@@ -169,16 +174,22 @@
     ];
     const CELL = 2;
 
-    let startCell = null;
+    let startCell = null, exitCell = null;
     const wallCells = [];
     MAZE.forEach((line, row) => {
       [...line].forEach((ch, col) => {
         if (ch === "#") wallCells.push([col, row]);
         if (ch === "S") startCell = [col, row];
+        if (ch === "E") exitCell = [col, row];
       });
     });
 
-    // ================= WebGL setup =================
+    function isWall(col, row) {
+      // Anything outside the grid counts as a wall so the player can never leave the maze.
+      if (row < 0 || row >= MAZE.length || col < 0 || col >= MAZE[row].length) return true;
+      return MAZE[row][col] === "#";
+    }
+
 
     const canvas = document.getElementById("glcanvas");
     const gl = canvas.getContext("webgl2");
@@ -217,7 +228,7 @@
       uniforms[name] = gl.getUniformLocation(program, name);
     }
 
-
+    // ================= Cube geometry =================
     // Each face has its own 4 vertices so each face can have its own flat normal.
 
     function createCube() {
@@ -278,23 +289,37 @@
       Mat4.translation(mazeWidth / 2 - 1, -1.05, mazeDepth / 2 - 1),
       Mat4.scaling(mazeWidth / 2, 0.05, mazeDepth / 2)
     );
-    
-    //Camera setup for first person view
+
+    const exitModel = Mat4.multiply(
+      Mat4.translation(exitCell[0] * CELL, -0.7, exitCell[1] * CELL),
+      Mat4.scaling(0.4, 0.3, 0.4)
+    );
+
 
     const player = {
       x: startCell[0] * CELL,
       z: startCell[1] * CELL,
       yaw: 0,           // A yaw of 0 faces down the +z axis.
       eyeHeight: 0.1,
+      radius: 0.3,      // This is how close the player can get to a wall.
       moveSpeed: 3.0,   // units per second
       turnSpeed: 2.0,   // radians per second
     };
+    let escaped = false;
 
     const keys = {};
     window.addEventListener("keydown", (e) => { keys[e.key.toLowerCase()] = true; });
     window.addEventListener("keyup", (e) => { keys[e.key.toLowerCase()] = false; });
 
-    // There is no collision yet, so the player can walk straight through walls.
+    // The player is treated as a small square, and all four corners are checked against the grid.
+    function blocked(x, z) {
+      const r = player.radius;
+      for (const [dx, dz] of [[-r, -r], [r, -r], [-r, r], [r, r]]) {
+        if (isWall(Math.round((x + dx) / CELL), Math.round((z + dz) / CELL))) return true;
+      }
+      return false;
+    }
+
     function updatePlayer(dt) {
       if (keys["a"] || keys["arrowleft"]) player.yaw += player.turnSpeed * dt;
       if (keys["d"] || keys["arrowright"]) player.yaw -= player.turnSpeed * dt;
@@ -303,10 +328,21 @@
       if (keys["w"] || keys["arrowup"]) step += player.moveSpeed * dt;
       if (keys["s"] || keys["arrowdown"]) step -= player.moveSpeed * dt;
 
-      player.x += Math.sin(player.yaw) * step;
-      player.z += Math.cos(player.yaw) * step;
+      const nextX = player.x + Math.sin(player.yaw) * step;
+      const nextZ = player.z + Math.cos(player.yaw) * step;
+
+      // X and Z are checked separately so the player slides along a wall instead of sticking to it.
+      if (!blocked(nextX, player.z)) player.x = nextX;
+      if (!blocked(player.x, nextZ)) player.z = nextZ;
+
+      const col = Math.round(player.x / CELL), row = Math.round(player.z / CELL);
+      if (!escaped && col === exitCell[0] && row === exitCell[1]) {
+        escaped = true;
+        document.getElementById("message").style.display = "block";
+      }
     }
 
+ 
 
     // The drawing buffer is matched to the displayed size so the image stays sharp.
     function resize() {
@@ -335,7 +371,7 @@
     let lastTime = 0;
     function render(timeMs) {
       // Delta time keeps movement speed the same no matter the frame rate.
-      // It is capped so a long pause, like switching tabs, cannot cause one huge jump.
+      // It is capped so a long pause, like switching tabs, cannot launch the player through a wall.
       const dt = Math.min((timeMs - lastTime) * 0.001, 0.05);
       lastTime = timeMs;
 
@@ -352,11 +388,12 @@
       gl.uniformMatrix4fv(uniforms.uProjection, false, projection);
       gl.uniformMatrix4fv(uniforms.uView, false, view);
 
-      // For now the light hangs high above the middle of the maze. Try to make it a headlamp later. Post
+      // For now the light hangs high above the middle of the maze. It becomes a headlamp later.
       gl.uniform3fv(uniforms.uLightPos, [mazeWidth / 2, 12, mazeDepth / 2 - 4]);
 
       for (const model of wallModels) drawMesh(cube, model, [0.75, 0.7, 0.6]);
       drawMesh(cube, floorModel, [0.35, 0.35, 0.4]);
+      drawMesh(cube, exitModel, [0.2, 1.0, 0.3]);
 
       requestAnimationFrame(render);
     }
